@@ -586,16 +586,26 @@ public class BasePage {
             clickSafely(dynamicLocator);
             sleep(400);
 
-            // Verifica releyendo: si el TextView de la opción sigue existiendo con el mismo
-            // texto,
-            // al menos confirmamos que el tap cayó sobre el elemento correcto (no lo
-            // movió/rompió)
-            try {
-                wait.until(ExpectedConditions.visibilityOfElementLocated(dynamicLocator));
-                return; // el bloque de la pregunta sigue íntegro tras el click
-            } catch (Exception e) {
-                System.out.println("⚠️ Reintentando pregunta '" + questionText + "' (intento " + attempt + ")");
+            // Verifica que el radio de la opción quedó marcado. Tocar el texto no siempre lo
+            // marca (pasó con "¿Tiene garantía real?" en microcrédito): se toca el radio.
+            By radio = By.xpath("(//android.widget.TextView[normalize-space(@text)=" + xpathLiteral(questionText.trim())
+                    + "]/following::android.widget.TextView[normalize-space(@text)=" + xpathLiteral(optionText)
+                    + "][1]/following::android.widget.RadioButton)[1]");
+            List<WebElement> radios = findNow(radio);
+            if (radios.isEmpty() || "true".equals(radios.get(0).getAttribute("checked"))) {
+                return;
             }
+            if ("false".equals(radios.get(0).getAttribute("enabled"))) {
+                System.out.println("ℹ️ La pregunta '" + questionText + "' está bloqueada: la decide la app.");
+                return;
+            }
+            radios.get(0).click();
+            sleep(400);
+            radios = findNow(radio);
+            if (!radios.isEmpty() && "true".equals(radios.get(0).getAttribute("checked"))) {
+                return;
+            }
+            System.out.println("⚠️ Reintentando pregunta '" + questionText + "' (intento " + attempt + ")");
         }
     }
 

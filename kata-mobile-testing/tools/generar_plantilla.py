@@ -30,14 +30,15 @@ SI_NO = ["Si", "No"]
 DEPARTAMENTOS = APP["Departamento de nacimiento del solicitante"]
 PAISES = APP["País de origen de la identificación del solicitante"]
 CIUDADES_VALLE = APP["Ciudad de nacimiento del solicitante"]
-MICRO_PRODUCTS = ["Crédito productivo urbano360", "Crédito prod mayor monto360", "Crédito popular prod Urbano360",
+MICRO_PRODUCTS = [  # capturados de la app el 2026-12-02 (urbanos y rurales según la agencia)
+                  "Crédito productivo urbano360", "Crédito prod mayor monto360", "Crédito popular prod Urbano360",
                   "Crédito pop prod Urban Gota Sem360", "Crédito pop prod Urban Gota Quin360",
-                  "Credito popular productivo rural360", "Credito productivo rural360",
-                  "Credito popular productivo rural quincenal360", "Credito popular productivo rural semanal360",
-                  "Credito Inmediato"]
+                  "Crédito productivo rural360", "Crédito popular prod Rural360",
+                  "Crédito pop prod rural Gota Sem360", "Crédito pop prod rural Gota Quin360"]
 MICROPYME_DESTINOS = ["Capital de Trabajo", "Activos fijos para el negocio (mobiliarios)",
                       "Vehículos con destino productivo", "Remodelación del local comercial"]
-MICRO_DESTINOS = ["Capital de Trabajo", "Activo Fijo", "Yo construyo Estructura y Obra Negra", "Ola Invernal"]
+MICRO_DESTINOS = ["Capital de Trabajo", "Activo Fijo", "Yo construyo Instalaciones Técnicas",
+                  "Yo construyo Estructura y Obra Negra", "Ola Invernal"]
 
 # (columna, etapa, lista, completa, nota)
 # lista: lista de opciones | "FNG"/"FIANZA" (rango con nombre existente) | ("DEP", columna_padre)
@@ -124,6 +125,7 @@ SCHEMA = [
     ("Destino del crédito", PRODUCTO, ("DEP", "Producto"), True, None),
     ("Seguro familiar", PRODUCTO, SI_NO, True, "Solo microcrédito."),
     ("Seguro hogar y negocio", PRODUCTO, SI_NO, True, "Solo microcrédito."),
+    ("Seguro hogar y negocio plus", PRODUCTO, SI_NO, True, "Solo microcrédito. Seguro nuevo: pide inmueble a asegurar."),
     ("Seguro microempresario", PRODUCTO, SI_NO, True, "Solo microcrédito."),
     ("Seguro de vida", PRODUCTO, SI_NO, True, "Solo microcrédito."),
     ("Plan exequial", PRODUCTO, SI_NO, True, "Solo microcrédito."),

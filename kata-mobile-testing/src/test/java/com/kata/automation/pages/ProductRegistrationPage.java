@@ -80,6 +80,14 @@ public class ProductRegistrationPage extends BasePage {
 
         private static final String PROTECTED_FAMILY = "Tu familia protegida";
         private static final String PROTECTED_HOME_BUSSINESS = "Tu hogar y negocio protegidos";
+        // Seguro nuevo (app 02/12/2026): pide "Inmueble a asegurar", igual que Hogar y negocio.
+        private static final String HOME_BUSSINESS_PLUS = "Hogar y Negocio Plus";
+        private String homeBusinessPlusInsurance = "No";
+
+        /** Columna "Seguro hogar y negocio plus" del Excel (Si/No). */
+        public void setHomeBusinessPlusInsurance(String value) {
+                homeBusinessPlusInsurance = value == null || value.isBlank() ? "No" : value.trim();
+        }
         private static final String PROTECTED_MICRO_ENTREPRENEURS = "Microempresarios protegidos";
         private static final String PROTECTED_LIFE = "Tu vida protegida";
         private static final String FUNERAL_PLANNING = "Previsión Exequial";
@@ -214,7 +222,14 @@ public class ProductRegistrationPage extends BasePage {
 
                 // 4. Llenar obligatoriamente FNG y Garantía Real (Como lo pediste)
                 configureGuarantee(FNG_QUESTION, FNG_TYPE_LABEL, "Garantía FNG", hasFNG);
-                configureGuarantee(BAIL_QUESTION, BAIL_TYPE_LABEL, "Fianza", hasBail);
+                // La app (02/12/2026) ya no muestra la pregunta de fianza en microcrédito: se responde
+                // solo si existe. Si el Excel pide un tipo de fianza y la pregunta no está, se avisa.
+                if (isTextNearCurrentPosition(BAIL_QUESTION)) {
+                        configureGuarantee(BAIL_QUESTION, BAIL_TYPE_LABEL, "Fianza", hasBail);
+                } else if (hasBail != null && !hasBail.isBlank() && !"no".equalsIgnoreCase(hasBail.trim())) {
+                        throw new IllegalStateException("El Excel pide la fianza '" + hasBail
+                                        + "', pero la app ya no muestra la pregunta de fianza.");
+                }
                 takeEvidence(numberId, "Garantias_FNG_Fianza");
 
                 answerQuestion("¿Tiene garantía real?", hasRealGuarantee);
@@ -341,7 +356,9 @@ public class ProductRegistrationPage extends BasePage {
 
         private void waitForSimulationResponse() {
                 try {
-                        new WebDriverWait(driver, Duration.ofSeconds(15)).until(currentDriver -> {
+                        // La simulación puede tardar más de 15 s (el 02/12/2026 respondió después):
+                        // se espera hasta 90 s, revisando cada medio segundo.
+                        new WebDriverWait(driver, Duration.ofSeconds(90)).until(currentDriver -> {
                                 String source = currentDriver.getPageSource();
                                 return !currentDriver.findElements(ACCEPT_BUTTON).isEmpty()
                                                 || containsSimulationError(source);
@@ -397,6 +414,7 @@ public class ProductRegistrationPage extends BasePage {
                 // 1. MARCAR LOS SEGUROS SELECCIONADOS EN EL EXCEL
                 // ==========================================
                 selectVoluntaryInsurance(PROTECTED_FAMILY, hasFamilyInsurance);
+                selectVoluntaryInsurance(HOME_BUSSINESS_PLUS, homeBusinessPlusInsurance);
                 selectVoluntaryInsurance(PROTECTED_HOME_BUSSINESS, hasHomeBussinessInsurance);
                 selectVoluntaryInsurance(PROTECTED_MICRO_ENTREPRENEURS, hasMicroEntrepreneursInsurance);
                 selectVoluntaryInsurance(PROTECTED_LIFE, hasLifeInsurance);
@@ -419,7 +437,7 @@ public class ProductRegistrationPage extends BasePage {
                 }
 
                 // Regla B: Si se seleccionó Hogar y Negocio, se llena Inmueble
-                if ("si".equalsIgnoreCase(hasHomeBussinessInsurance)) {
+                if ("si".equalsIgnoreCase(hasHomeBussinessInsurance) || "si".equalsIgnoreCase(homeBusinessPlusInsurance)) {
                         scrollToText("Inmueble a asegurar", 0.15);
                         clickSafely(PROPERTY_TO_INSURE_BTN);
                         // método que llena el modal de inmuebles

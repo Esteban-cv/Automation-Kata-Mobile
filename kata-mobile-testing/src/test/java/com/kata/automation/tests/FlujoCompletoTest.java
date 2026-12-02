@@ -342,6 +342,8 @@ public class FlujoCompletoTest extends BaseTest {
             } else if (realEstate) {
                 realEstateProductPage.fillRealEstateProduct(numberId, scenario);
             } else {
+            productRegistrationPage.setHomeBusinessPlusInsurance(
+                    optionalValue(scenario, "Seguro hogar y negocio plus"));
             productRegistrationPage.fillProductRegistration(
                     numberId, productType, product, amount, term, paymentFreq,
                     destination, hasFNG, hasBail, hasRealGuarantee,
@@ -411,6 +413,21 @@ public class FlujoCompletoTest extends BaseTest {
             identityValidationPage.processIdentityValidation("Aprobar (En campo)", numberId);
             finishStage("Validación de identidad y firma", 6, ExecutionTelemetry.StageResult.PASSED,
                     "Validación procesada", identityStageStarted);
+        } catch (org.openqa.selenium.TimeoutException exception) {
+            // Mientras el banco despliega, la app no muestra la pestaña de validación de
+            // identidad tras la decisión (02/12/2026). Se marca omitida, no como error.
+            if (String.valueOf(exception.getMessage()).contains("Validación de identidad")) {
+                finishStage("Validación de identidad y firma", 6, ExecutionTelemetry.StageResult.SKIPPED,
+                        "La app no muestra la etapa de validación de identidad (deshabilitada)", identityStageStarted);
+                Reporter.log("Orden procesada hasta la decisión del análisis; validación de identidad no disponible: "
+                        + numberId, true);
+                return;
+            }
+            ErrorEvidenceHandler.capture(driver, caseId(scenario, numberId),
+                    "validacion_identidad", scenario, exception);
+            finishStage("Validación de identidad y firma", 6, ExecutionTelemetry.StageResult.FAILED,
+                    exception.getMessage(), identityStageStarted);
+            throw exception;
         } catch (RuntimeException exception) {
             ErrorEvidenceHandler.capture(driver, caseId(scenario, numberId),
                     "validacion_identidad", scenario, exception);

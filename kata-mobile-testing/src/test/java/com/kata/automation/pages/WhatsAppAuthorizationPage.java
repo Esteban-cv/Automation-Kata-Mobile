@@ -40,6 +40,19 @@ final class WhatsAppAuthorizationPage extends BasePage {
         Properties settings = new Properties();
         if (localAppData != null && !localAppData.isBlank()) {
             Path path = Path.of(localAppData, "KataMobile", "whatsapp-test.properties");
+            if (!Files.isRegularFile(path) && !phone.isBlank()) {
+                // Primera ejecución en este equipo: se autoriza el celular del Excel y el
+                // Android conectado. Para cambiar de número o de celular, borre el archivo.
+                try {
+                    Files.createDirectories(path.getParent());
+                    Files.writeString(path, "phone=" + digits(phone) + System.lineSeparator()
+                            + "device.serial=" + DriverManager.deviceSerial() + System.lineSeparator());
+                    System.out.println("Configuración de WhatsApp creada: celular " + digits(phone) + ", Android "
+                            + DriverManager.deviceSerial() + " (" + path + ").");
+                } catch (IOException exception) {
+                    throw new IllegalStateException("No se pudo crear la configuración local de WhatsApp.", exception);
+                }
+            }
             if (Files.isRegularFile(path)) {
                 try (var input = Files.newInputStream(path)) {
                     settings.load(input);
