@@ -1,8 +1,12 @@
 package com.kata.automation.pages;
 
 import java.time.Duration;
+import java.util.Locale;
 
 import org.openqa.selenium.By;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
+import org.openqa.selenium.support.ui.WebDriverWait;
 
 import com.kata.automation.utils.ExecutionTelemetry;
 import io.appium.java_client.AppiumBy;
@@ -20,10 +24,15 @@ public class OrdersPage extends BasePage {
                 RENEWED_CLIENT,
                 MINOR_ARREARS,
                 BLOCKED_BY_LISTS,
-                BLOCKED_BY_ARREARS;
+                BLOCKED_BY_ARREARS,
+                AUTHORIZATION_PENDING,
+                AUTHORIZATION_REJECTED,
+                AUTHORIZATION_CONTINGENCY;
 
                 public boolean isBlocked() {
-                        return this == BLOCKED_BY_LISTS || this == BLOCKED_BY_ARREARS;
+                        return this == BLOCKED_BY_LISTS || this == BLOCKED_BY_ARREARS
+                                || this == AUTHORIZATION_PENDING || this == AUTHORIZATION_REJECTED
+                                || this == AUTHORIZATION_CONTINGENCY;
                 }
         }
 
@@ -91,6 +100,14 @@ public class OrdersPage extends BasePage {
                         "//android.widget.TextView[@text=\"Celular del solicitante\"]/following::android.widget.EditText[1]");
         private static final By CONFIRM_PHONE_CLIENT = By.xpath(
                         "//android.widget.TextView[@text=\"Confirmar Celular solicitante\"]/following::android.widget.EditText[1]");
+        private static final By SEND_DATA_AUTHORIZATION = By.xpath(
+                        "//android.widget.TextView[@text=\"Enviar Autorización\"]");
+        private static final String SEND_AUTHORIZATION_LABEL = "Enviar Autorización";
+        private static final String CHECK_AUTHORIZATION_LABEL = "Consulta Resultado Autorización";
+        private static final By PHYSICAL_AUTHORIZATION = By.xpath(
+                        "//android.widget.TextView[@text='Escanear Autorización Física']");
+        private static final String AUTHORIZATION_SENT = "Autorización de tratamiento de datos enviada al cliente.";
+        private static final long AUTHORIZATION_SETTLE_MS = 8_000;
         private static final By BUSSINESS_INCORPORATION_DATE = By.xpath(
                         "//android.widget.TextView[@text=\"Fecha de constitución del negocio\"]/following::android.view.View[1]");
         private static final By BUSSINESS_LONGEVITY_LOCATION = By.xpath(
@@ -183,12 +200,12 @@ public class OrdersPage extends BasePage {
                 selectDropdownOption(idType);
 
                 type(NUMBER_ID_INPUT, numberId);
-                type(NUMBER_ID_CONFIRM_INPUT, numberId);
-
-                try {
-                        driver.hideKeyboard();
-                } catch (Exception e) {
-                        /* Ignorado */ }
+                hideIdentificationKeyboard();
+                // Algunas versiones pasan directamente del número al país de origen.
+                if (isPresentWithin(NUMBER_ID_CONFIRM_INPUT, Duration.ofSeconds(2))) {
+                        type(NUMBER_ID_CONFIRM_INPUT, numberId);
+                        hideIdentificationKeyboard();
+                }
 
                 takeEvidence(numberId, "cedula_ingresada");
 
@@ -213,17 +230,30 @@ public class OrdersPage extends BasePage {
                 scrollAndClickReliable("País de nacimiento del solicitante", SELECT_BIRTH_CLIENT, 0.20);
                 selectDropdownOption(birthCountry == null || birthCountry.isBlank() ? country : birthCountry);
 
-                scrollToText("Aceptación políticas", 0.15);
-                type(NUMBER_PHONE_CLIENT, numberPhone);
-                type(CONFIRM_PHONE_CLIENT, numberPhone);
+                scrollToText("Celular del solicitante", 0.15);
+                if (isPresentWithin(SEND_DATA_AUTHORIZATION, Duration.ofSeconds(2))) {
+                        if (!requestAndCheckAuthorization(numberId, numberPhone, name, firstName)) {
+                                return false;
+                        }
+                } else {
+                        scrollToText("Aceptación políticas", 0.15);
+                        type(NUMBER_PHONE_CLIENT, numberPhone);
+                        type(CONFIRM_PHONE_CLIENT, numberPhone);
 
-                sleep(1000);
-                answerQuestion("¿Autoriza el tratamiento de datos personales?", "Si");
-                answerQuestion("¿Autoriza la consulta y reporte a las centrales de información?", "Si");
-                answerQuestion("¿Acepta Autorización de canales, horarios de contacto y visitas?", "Si");
-                startElectronicSignatureIfPresent();
+                        sleep(1000);
+                        answerQuestion("¿Autoriza el tratamiento de datos personales?", "Si");
+                        answerQuestion("¿Autoriza la consulta y reporte a las centrales de información?", "Si");
+                        answerQuestion("¿Acepta Autorización de canales, horarios de contacto y visitas?", "Si");
+                        startElectronicSignatureIfPresent();
+                }
+
+                return completePreliminaryConsultation(numberId, restructuring, corporationDay, corporationMonth,
+                                corporationYear, bussinessLongevity, originOrderText);
+        }
+
+        boolean completePreliminaryConsultation(String numberId, String restructuring, int corporationDay,
+                        int corporationMonth, int corporationYear, String bussinessLongevity, String originOrderText) {
                 answerQuestion("¿La solicitud de crédito es una refinanciación o reestructuración?", restructuring);
-
                 scrollToText("Fecha de constitución del negocio", 0.15);
                 clickSafely(BUSSINESS_INCORPORATION_DATE);
                 selectDateInCalendar(corporationDay, corporationMonth, corporationYear);
@@ -293,6 +323,72 @@ public class OrdersPage extends BasePage {
                 }
         }
 
+        private boolean requestAndCheckAuthorization(String numberId, String numberPhone,
+                        String givenName, String surname) {
+                scrollToText(SEND_AUTHORIZATION_LABEL, 0.10);
+                By sentMessage = By.xpath("//*[@text=" + xpathLiteral(AUTHORIZATION_SENT) + "]");
+                if (findNow(sentMessage).isEmpty()) {
+                        WhatsAppAuthorizationPage.requireTestPhone(numberPhone);
+                        type(NUMBER_PHONE_CLIENT, numberPhone);
+                        hideIdentificationKeyboard();
+                        scrollToText(SEND_AUTHORIZATION_LABEL, 0.10);
+                        // Un solo toque: si la respuesta se pierde, un reintento podría enviar otro mensaje.
+                        waitForStableElement(buttonAfter(SEND_AUTHORIZATION_LABEL), 3).click();
+                        String confirmation = readAuthorizationDialog();
+                        takeEvidence(numberId, "autorizacion_datos_envio");
+                        if (!AUTHORIZATION_SENT.equalsIgnoreCase(confirmation)) {
+                                throw new IllegalStateException("Kata no confirmó el envío: " + confirmation);
+                        }
+                        clickSafely(ACCEPT_CONSULT_CLIENT_BUTTON);
+                        new WhatsAppAuthorizationPage(driver).acceptOnTestPhone(givenName, surname);
+                        System.out.println("Autorización finalizada en WhatsApp. Se consulta el resultado en Kata.");
+                        sleep(AUTHORIZATION_SETTLE_MS);
+                }
+
+                if (Thread.currentThread().isInterrupted() || Boolean.getBoolean("kata.stop.requested")) {
+                        throw new IllegalStateException("Ejecución detenida durante la autorización.");
+                }
+                scrollToText(CHECK_AUTHORIZATION_LABEL, 0.10);
+                if (!findNow(PHYSICAL_AUTHORIZATION).isEmpty()) {
+                        takeEvidence(numberId, "autorizacion_datos_contingencia");
+                        lastConsultationOutcome = ConsultationOutcome.AUTHORIZATION_CONTINGENCY;
+                        return false;
+                }
+                waitForStableElement(buttonAfter(CHECK_AUTHORIZATION_LABEL), 3).click();
+                String result = readAuthorizationDialog();
+                String status = result.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+                takeEvidence(numberId, "autorizacion_datos_resultado");
+                clickSafely(ACCEPT_CONSULT_CLIENT_BUTTON);
+                if (status.contains("pendiente")) {
+                        lastConsultationOutcome = ConsultationOutcome.AUTHORIZATION_PENDING;
+                        return false;
+                }
+                if (status.matches(".*(rechaz|deneg|no (ha |fue |ha sido )?(autoriz|acept|aprob)).*")) {
+                        lastConsultationOutcome = ConsultationOutcome.AUTHORIZATION_REJECTED;
+                        return false;
+                }
+                if (status.matches(".*estado\\s*[:=]?\\s*(aceptad[oa]|aprobada|autorizada)\\b.*")
+                                || status.matches(".*el cliente (aceptó|autorizó) la autorización.*")
+                                || status.matches("la autorización de tratamiento de datos fue (aceptada|aprobada)\\.?")) {
+                        return true;
+                }
+                throw new IllegalStateException("Resultado de autorización no reconocido: " + result);
+        }
+
+        private String readAuthorizationDialog() {
+                WebDriverWait responseWait = new WebDriverWait(driver, Duration.ofSeconds(60));
+                responseWait.until(ExpectedConditions.visibilityOfElementLocated(ACCEPT_CONSULT_CLIENT_BUTTON));
+                By message = By.xpath("//android.widget.TextView[@text='ACEPTAR']"
+                                + "/preceding::android.widget.TextView[normalize-space(@text) != ''][1]");
+                WebElement element = responseWait.until(ExpectedConditions.visibilityOfElementLocated(message));
+                return element.getText().trim();
+        }
+
+        private static By buttonAfter(String label) {
+                return By.xpath("//android.widget.TextView[@text=" + xpathLiteral(label)
+                                + "]/following::*[@clickable='true'][1]");
+        }
+
         /** Traduce el mensaje de "Consultar cliente" al resultado del flujo. */
         static ConsultationOutcome classifyConsultation(String message) {
                 String text = message == null ? "" : message.toLowerCase();
@@ -325,6 +421,12 @@ public class OrdersPage extends BasePage {
         }
 
         /** Escribe solo si hay valor; el campo es opcional en el formulario. */
+        private void hideIdentificationKeyboard() {
+                if (driver.isKeyboardShown()) {
+                        driver.hideKeyboard();
+                }
+        }
+
         private void typeIfPresent(String label, By input, String value) {
                 if (value == null || value.isBlank()) {
                         return;

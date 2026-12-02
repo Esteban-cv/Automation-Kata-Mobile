@@ -268,9 +268,14 @@ public class FlujoCompletoTest extends BaseTest {
                     origin);
 
             if (!canContinueToRadication) {
-                String detail = ordersPage.getLastConsultationOutcome() == ConsultationOutcome.BLOCKED_BY_LISTS
-                    ? "Bloqueada por listas"
-                    : "Bloqueada por mora mayor a 30 días";
+                String detail = switch (ordersPage.getLastConsultationOutcome()) {
+                    case BLOCKED_BY_LISTS -> "Bloqueada por listas";
+                    case BLOCKED_BY_ARREARS -> "Bloqueada por mora mayor a 30 días";
+                    case AUTHORIZATION_PENDING -> "Pendiente de respuesta por WhatsApp";
+                    case AUTHORIZATION_REJECTED -> "El solicitante rechazó la autorización";
+                    case AUTHORIZATION_CONTINGENCY -> "Kata habilitó la autorización física";
+                    default -> "Consulta preliminar no autorizada para continuar";
+                };
                 finishStage("Consulta preliminar", 1, ExecutionTelemetry.StageResult.BLOCKED, detail, stageStarted);
                 return;
             }
@@ -332,9 +337,9 @@ public class FlujoCompletoTest extends BaseTest {
 
         stageStarted = startStage("Registro del producto", 4);
         try {
-            // Inmueble y micropyme son "Cartera comercial": mismo formulario de producto (sin
-            // seguros voluntarios ni ahorro, con FNG, garantía real, seguro deudores y comisiones).
-            if (realEstate || isMicroSmeOrder(orderType)) {
+            if (isMicroSmeOrder(orderType)) {
+                realEstateProductPage.fillMicroSmeProduct(numberId, scenario);
+            } else if (realEstate) {
                 realEstateProductPage.fillRealEstateProduct(numberId, scenario);
             } else {
             productRegistrationPage.fillProductRegistration(

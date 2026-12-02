@@ -43,6 +43,14 @@ public class RealEstateProductRegistrationPage extends BasePage {
     }
 
     public void fillRealEstateProduct(String numberId, TestScenario data) {
+        fillCommercialProduct(numberId, data, value(data, "Inmueble Productivo", "Producto"), false);
+    }
+
+    public void fillMicroSmeProduct(String numberId, TestScenario data) {
+        fillCommercialProduct(numberId, data, required(data, "Producto"), true);
+    }
+
+    private void fillCommercialProduct(String numberId, TestScenario data, String product, boolean microSme) {
         dismissMessageIfPresent();
         click(PRODUCT_REGISTRATION_TAB);
         // Si la pestaña ya tenía datos (reintento), el formulario puede quedar abajo:
@@ -53,7 +61,7 @@ public class RealEstateProductRegistrationPage extends BasePage {
 
         // --- Selección del producto (la categoría del cliente la pone la app) ---
         selectOption("Tipo de producto", value(data, "Cartera comercial", "Tipo de producto"));
-        selectOption("Producto", value(data, "Inmueble Productivo", "Producto"));
+        selectOption("Producto", product);
         // Monto y plazo seguidos y sin ocultar el teclado entre ellos (igual que en
         // microcrédito): al ocultarlo, el campo de moneda quedaba vacío y la simulación
         // respondía "No se recibió el Monto de Capital".
@@ -66,18 +74,23 @@ public class RealEstateProductRegistrationPage extends BasePage {
             driver.hideKeyboard();
         } catch (Exception e) {
             /* sin teclado */ }
-        takeEvidence(numberId, "Selección_producto_inmueble");
+        takeEvidence(numberId, microSme ? "Selección_producto_micropyme" : "Selección_producto_inmueble");
 
         selectOption("Frecuencia de pago sugerida", value(data, "30", "Frecuencia de pago"));
-        selectOption("Destino económico del crédito", value(data, "Compra de Inmueble", "Destino del crédito"));
+        if (microSme && ("Micropyme - Tasa Variable".equalsIgnoreCase(product)
+                || "Micropyme - Garantia Real".equalsIgnoreCase(product))) {
+            fillVariableRate(data);
+        }
+        selectOption("Destino económico del crédito", value(data,
+                microSme ? "Capital de Trabajo" : "Compra de Inmueble", "Destino del crédito"));
 
-        // Fechas: desembolso ~15 días después de hoy (o el del Excel) y primera cuota un
-        // mes después del desembolso. Con la fecha que propone la app la simulación responde
-        // "Fecha de Primer Pago indicada es Incorrecta" o "No se cumple el período Mínimo...".
-        LocalDate disbursement = disbursementDate(data);
-        LocalDate firstInstallment = disbursement.plusMonths(1);
-        selectDate("Fecha de desembolso", disbursement);
-        selectDate("Fecha de primera cuota", firstInstallment);
+        // En MicroPyme las fechas están precargadas. En Inmueble se mantienen las
+        // fechas del escenario y el cálculo de la primera cuota.
+        if (!microSme) {
+            LocalDate disbursement = disbursementDate(data);
+            selectDate("Fecha de desembolso", disbursement);
+            selectDate("Fecha de primera cuota", disbursement.plusMonths(1));
+        }
         // Micropyme (y algunas versiones de inmueble) preguntan si el desembolso va a ahorros.
         answerIfPresent("¿El desembolso sería a cuenta de ahorros?", value(data, "No", "Ahorro"));
 
@@ -85,6 +98,11 @@ public class RealEstateProductRegistrationPage extends BasePage {
         scrollAndClickReliable("Validar garantías y seguros", VALIDATE_GUARANTEES_BTN, 0.15);
         waitForVisibility(ACCEPT_BUTTON);
         takeEvidence(numberId, "Mensaje_validacion_garantias");
+        if (microSme && findNow(By.xpath("//android.widget.TextView[contains(@text, 'Validación exitosa')]"))
+                .isEmpty()) {
+            throw new IllegalStateException("La app no confirmó la validación de garantías y seguros de "
+                    + product + ". Revisa el mensaje en la evidencia del caso.");
+        }
         click(ACCEPT_BUTTON);
         sleep(2000); // la app marca sola FNG y garantía real
 
@@ -92,7 +110,15 @@ public class RealEstateProductRegistrationPage extends BasePage {
         // deshabilitada). "Si" intenta marcarla; un tipo (p. ej. RECONSTRUYE, micropyme) además
         // lo elige en "Garantía FNG". Si la app no lo deja, se respeta lo que decidió.
         String fng = value(data, "No", "Garantía FNG");
-        if (!"no".equalsIgnoreCase(fng)) {
+        if (microSme) {
+            configureMicroSmeGuarantee("¿Requiere garantía FNG", "Garantía FNG", fng);
+            String bail = value(data, "No", "Fianza");
+            if (findBailBeforeRealGuarantee()) {
+                configureMicroSmeGuarantee("¿Requiere Fianza?", "Producto Fianza", bail);
+            } else if (!"no".equalsIgnoreCase(bail)) {
+                throw new IllegalStateException("La app no ofrece fianza para " + product + ".");
+            }
+        } else if (!"no".equalsIgnoreCase(fng)) {
             answerIfPresent("¿Requiere garantía FNG", "Si");
             if (!"si".equalsIgnoreCase(fng)) {
                 try {
@@ -105,11 +131,18 @@ public class RealEstateProductRegistrationPage extends BasePage {
 
         // Columna compartida con microcrédito (Si/No). En inmueble "Si" equivale a la única
         // garantía real que ofrece la app: hipoteca.
-        String guaranteeType = value(data, "hipoteca", "Garantía real");
+        String guaranteeType = value(data, microSme ? "No" : "hipoteca", "Garantía real");
         if ("si".equalsIgnoreCase(guaranteeType)) {
             guaranteeType = "hipoteca";
         }
-        if (!"no".equalsIgnoreCase(guaranteeType)) {
+        boolean realGuarantee = !"no".equalsIgnoreCase(guaranteeType);
+        if (microSme) {
+            realGuarantee = answerMicroSmeRadio("¿Tiene garantía real?", realGuarantee);
+        }
+        if (realGuarantee) {
+            if ("no".equalsIgnoreCase(guaranteeType)) {
+                guaranteeType = "hipoteca";
+            }
             selectOption("Garantía garantía real", guaranteeType);
             typeField("Valor de la garantía", required(data, "Valor de la garantía"));
         }
@@ -122,7 +155,7 @@ public class RealEstateProductRegistrationPage extends BasePage {
         answerIfPresent("¿Requiere comision Data Crédito?", value(data, "No", "Comisión Data Crédito"));
         answerIfPresent("¿Requiere comisión Cifin:", value(data, "No", "Comisión Cifin"));
         answerIfPresent("¿Requiere comisión MiPyme:", value(data, "No", "Comisión MiPyme"));
-        takeEvidence(numberId, "Garantias_inmueble");
+        takeEvidence(numberId, microSme ? "Garantias_micropyme" : "Garantias_inmueble");
 
         // --- Simulación ---
         scrollAndClickReliable("Simular crédito", SIMULATE_CREDIT_BTN, 0.15);
@@ -132,6 +165,67 @@ public class RealEstateProductRegistrationPage extends BasePage {
 
         // --- Codeudor (hoja "Datos codeudor"), si la solicitud lo trae ---
         new CodebtorPage(driver).registerCodebtor(numberId, data);
+    }
+
+    private void fillVariableRate(TestScenario data) {
+        String rateClass = value(data, "DTF EA", "Clase de tasa");
+        String rateSpread = value(data, "10", "Plus de la tasa");
+        String reviewDays = value(data, "30", "Días de revisión");
+        if (!rateSpread.matches("[0-9]{1,3}([.,][0-9]{1,3})?")) {
+            throw new IllegalArgumentException("Plus de la tasa admite hasta 3 dígitos enteros y 3 decimales.");
+        }
+        if (!reviewDays.matches("[0-9]{1,3}")) {
+            throw new IllegalArgumentException("Días de revisión admite hasta 3 dígitos enteros.");
+        }
+        selectOption("Clase de tasa", rateClass);
+        typeField("Plus de la tasa", rateSpread);
+        typeField("Días de revisión", reviewDays);
+    }
+
+    private void configureMicroSmeGuarantee(String question, String optionLabel, String option) {
+        if ("si".equalsIgnoreCase(option) || "sí".equalsIgnoreCase(option)) {
+            throw new IllegalArgumentException("Indica en el Excel el tipo para " + optionLabel + " o escribe No.");
+        }
+        boolean requested = !"no".equalsIgnoreCase(option);
+        boolean selected = answerMicroSmeRadio(question, requested);
+        if (requested && !selected) {
+            throw new IllegalStateException("La app no habilitó " + optionLabel + ".");
+        }
+        if (selected && requested) {
+            selectOption(optionLabel, option);
+        }
+    }
+
+    private boolean findBailBeforeRealGuarantee() {
+        for (int attempt = 0; attempt < 8; attempt++) {
+            if (!findNow(byVisibleText("¿Requiere Fianza?")).isEmpty()) {
+                return true;
+            }
+            if (!findNow(byVisibleText("¿Tiene garantía real?")).isEmpty()) {
+                return false;
+            }
+            scrollDownPercent(0.15);
+        }
+        throw new IllegalStateException("No se encontró el bloque de fianza o garantía real.");
+    }
+
+    private boolean answerMicroSmeRadio(String question, boolean requested) {
+        scrollToText(question, 0.15);
+        String rows = "//android.widget.TextView[contains(@text, " + xpathLiteral(question)
+                + ")]/../android.view.View[@checkable='true']";
+        By yes = By.xpath(rows + "[android.widget.TextView[@text='Si']]");
+        By target = requested ? yes : By.xpath(rows + "[android.widget.TextView[@text='No']]");
+        WebElement row = wait.until(currentDriver -> currentDriver.findElement(target));
+        if (row.isEnabled() && !isChecked(row)) {
+            clickSafely(target);
+            new WebDriverWait(driver, Duration.ofSeconds(5))
+                    .until(currentDriver -> isChecked(currentDriver.findElement(target)));
+        }
+        return isChecked(driver.findElement(yes));
+    }
+
+    private static boolean isChecked(WebElement row) {
+        return Boolean.parseBoolean(row.getAttribute("checked"));
     }
 
     private void selectDate(String label, LocalDate date) {
@@ -175,7 +269,15 @@ public class RealEstateProductRegistrationPage extends BasePage {
         // garantía FNG?" en inmueble y "¿Requiere garantía FNG" sin "?" en micropyme).
         List<WebElement> label = findNow(By.xpath("//android.widget.TextView[contains(@text, "
                 + xpathLiteral(question) + ")]"));
-        answerQuestion(label.isEmpty() ? question : label.get(0).getText(), answer);
+        String actualQuestion = label.isEmpty() ? question : label.get(0).getText();
+        String option = "SI".equalsIgnoreCase(answer) ? "Si" : "No";
+        By radio = By.xpath("//android.widget.TextView[@text=" + xpathLiteral(actualQuestion)
+                + "]/../android.view.View[@checkable='true'][android.widget.TextView[@text="
+                + xpathLiteral(option) + "]]");
+        List<WebElement> rows = findNow(radio);
+        if (rows.isEmpty() || (rows.get(0).isEnabled() && !isChecked(rows.get(0)))) {
+            answerQuestion(actualQuestion, answer);
+        }
     }
 
     private void selectOption(String label, String option) {
