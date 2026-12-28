@@ -12,6 +12,12 @@ Start-Sleep -Seconds 2
 # 1. INYECCIÓN DEL PATH DE WiX
 # =========================================================================
 $wixBin = Join-Path ${env:ProgramFiles(x86)} "WiX Toolset v3.14\bin"
+# jpackage (JDK 21+) prefiere wix.exe (WiX 4 o más nuevo) si lo encuentra en el PATH. El WiX 7
+# instalado como herramienta de .NET falla (código 144) hasta aceptar su licencia, así que solo
+# en esta sesión se quitan del PATH las carpetas con wix.exe y se usa WiX 3.14 (candle/light).
+$env:PATH = (($env:PATH -split ';') | Where-Object {
+        $_ -and -not (Test-Path (Join-Path $_ "wix.exe"))
+    }) -join ';'
 if (Test-Path $wixBin) {
     $env:PATH += ";$wixBin"
 }
@@ -21,53 +27,47 @@ elseif (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
 
 $repositoryRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Join-Path $repositoryRoot "kata-mobile-testing"
-$distRoot = Join-Path $projectRoot "target\dashboard-dist"
-$stagingRoot = Join-Path $projectRoot "target\dashboard-staging"
+# Las carpetas temporales van fuera del repo: dentro de OneDrive cada uno de los ~15.000 archivos
+# extraídos se sincroniza, y borrarlos o empaquetarlos tardaba muchísimo o fallaba por bloqueos.
+$buildRoot = Join-Path $env:LOCALAPPDATA "KataMobile\empaquetado"
+$distRoot = Join-Path $buildRoot "dashboard-dist"
+$stagingRoot = Join-Path $buildRoot "dashboard-staging"
 
 Push-Location $projectRoot
 try {
-    Write-Host "Compilando clases principales y de prueba..." -ForegroundColor Cyan
-    mvn -DskipTests test-compile
-    if ($LASTEXITCODE -ne 0) { throw "Maven no pudo compilar las clases del dashboard." }
-
+    # Limpieza previa (incluye el staging de versiones anteriores del script, que ya no se usa).
     Remove-Item $distRoot -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path $distRoot -Force | Out-Null
-    New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
-    Write-Host "Carpetas de empaquetado creadas." -ForegroundColor DarkCyan
 
-    Write-Host "Reuniendo dependencias..." -ForegroundColor Cyan
-    mvn dependency:copy-dependencies -DincludeScope=test -DoutputDirectory="$distRoot\lib"
-    if ($LASTEXITCODE -ne 0) { throw "Maven no pudo copiar las dependencias del dashboard." }
-    
+    # Una sola ejecución de Maven compila y copia las dependencias (antes eran dos arranques).
+    Write-Host "Compilando y reuniendo dependencias..." -ForegroundColor Cyan
+    mvn -q -DskipTests test-compile dependency:copy-dependencies -DincludeScope=test -DoutputDirectory="$distRoot\lib"
+    if ($LASTEXITCODE -ne 0) { throw "Maven no pudo compilar el dashboard o copiar sus dependencias." }
+
     $testClassesPath = Join-Path (Get-Location) "target\test-classes"
     if (-not (Test-Path (Join-Path $testClassesPath "com"))) {
         throw "No se encontraron las clases compiladas en $testClassesPath."
     }
-    
-    Copy-Item -Path (Join-Path $testClassesPath "*") -Destination $stagingRoot -Recurse -Force
-    if (-not (Test-Path (Join-Path $stagingRoot "com"))) {
-        throw "No se pudieron copiar las clases compiladas al staging del paquete."
+
+    # JAR delgado: solo las clases del proyecto; las librerías quedan como JAR aparte en lib\ y se
+    # enlazan por el Class-Path del manifiesto. Antes se descomprimían las ~50 librerías
+    # (~15.000 archivos) en un JAR gigante y además se empaquetaba lib\, así que todo iba duplicado.
+    Write-Host "Creando el archivo JAR del dashboard..." -ForegroundColor Cyan
+    $libraries = Get-ChildItem "$distRoot\lib\*.jar" | ForEach-Object { "lib/$($_.Name)" }
+    # El manifiesto no admite líneas de más de 72 bytes: se parte en líneas de continuación.
+    $manifestLines = @("Main-Class: com.kata.automation.gui.AutomationDashboard")
+    $classPathLine = "Class-Path: " + ($libraries -join " ")
+    $manifestLines += $classPathLine.Substring(0, [Math]::Min(70, $classPathLine.Length))
+    for ($i = 70; $i -lt $classPathLine.Length; $i += 69) {
+        $manifestLines += " " + $classPathLine.Substring($i, [Math]::Min(69, $classPathLine.Length - $i))
     }
+    $manifestPath = Join-Path $buildRoot "MANIFEST.MF"
+    [System.IO.File]::WriteAllText($manifestPath, (($manifestLines -join "`r`n") + "`r`n"),
+        (New-Object System.Text.UTF8Encoding $false))
 
-    Write-Host "Extrayendo librerías (esto puede tardar unos segundos)..." -ForegroundColor Cyan
-    Get-ChildItem "$distRoot\lib\*.jar" | ForEach-Object {
-        Push-Location $stagingRoot
-        try {
-            jar xf $_.FullName
-        }
-        finally {
-            Pop-Location
-        }
-    }
-
-    Remove-Item "$stagingRoot\META-INF\*.SF" -Force -ErrorAction SilentlyContinue
-    Remove-Item "$stagingRoot\META-INF\*.RSA" -Force -ErrorAction SilentlyContinue
-    Remove-Item "$stagingRoot\META-INF\*.DSA" -Force -ErrorAction SilentlyContinue
-
-    Write-Host "Creando el archivo JAR base..." -ForegroundColor Cyan
     $jarPath = Join-Path $distRoot "KataMobileDashboard.jar"
-    jar --create --file $jarPath --main-class com.kata.automation.gui.AutomationDashboard -C $stagingRoot .
+    jar --create --file $jarPath --manifest $manifestPath -C $testClassesPath .
     if ($LASTEXITCODE -ne 0) { throw "No se pudo crear el JAR ejecutable del dashboard." }
     
     Copy-Item (Join-Path $repositoryRoot "config") $distRoot -Recurse -Force
@@ -145,7 +145,29 @@ try {
     New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
 
     Write-Host "Iniciando jpackage para compilar el instalador (Versión $dynamicVersion)..." -ForegroundColor Cyan
-    
+
+    # Módulos de Java que van dentro del instalador. Es el conjunto que jpackage ponía por
+    # defecto MÁS jdk.localedata (meses y formatos en español) y jdk.charsets: sin ellos el Java
+    # empaquetado solo entendía inglés y el robot no podía leer el mes del calendario.
+    $runtimeModules = @(
+        "java.base", "java.compiler", "java.datatransfer", "java.xml", "java.prefs", "java.desktop",
+        "java.instrument", "java.logging", "java.management", "java.security.sasl", "java.naming",
+        "java.rmi", "java.management.rmi", "java.net.http", "java.scripting", "java.security.jgss",
+        "java.smartcardio", "java.transaction.xa", "java.sql", "java.sql.rowset", "java.xml.crypto",
+        "jdk.accessibility", "jdk.internal.jvmstat", "jdk.attach", "jdk.internal.opt", "jdk.zipfs",
+        "jdk.compiler", "jdk.dynalink", "jdk.httpserver", "jdk.incubator.vector", "jdk.internal.ed",
+        "jdk.internal.le", "jdk.internal.md", "jdk.jartool", "jdk.javadoc", "jdk.management",
+        "jdk.management.agent", "jdk.jconsole", "jdk.jdwp.agent", "jdk.jdi", "jdk.jfr", "jdk.jshell",
+        "jdk.jsobject", "jdk.management.jfr", "jdk.net", "jdk.nio.mapmode", "jdk.sctp",
+        "jdk.security.auth", "jdk.security.jgss", "jdk.unsupported", "jdk.unsupported.desktop",
+        "jdk.xml.dom", "jdk.localedata", "jdk.charsets")
+    # Solo los que existen en el JDK instalado (cambian entre versiones de Java).
+    $availableModules = java --list-modules | ForEach-Object { ($_ -split '@')[0] }
+    $runtimeModules = $runtimeModules | Where-Object { $availableModules -contains $_ }
+    if ($runtimeModules -notcontains "jdk.localedata") {
+        throw "El JDK instalado no tiene el módulo jdk.localedata: el robot no entendería las fechas en español."
+    }
+
     $jpackageArgs = @(
         "--type", $packageType,
         "--name", "KataMobile",
@@ -156,6 +178,9 @@ try {
         "--app-version", $dynamicVersion, 
         "--vendor", "GreenSQA",
         "--java-options", "-Dfile.encoding=UTF-8",
+        "--add-modules", ($runtimeModules -join ","),
+        # Mismas opciones de jlink que usa jpackage por defecto, más solo los idiomas español e inglés.
+        "--jlink-options", "--strip-native-commands --strip-debug --no-man-pages --no-header-files --include-locales=es,en",
         "--win-shortcut",
         "--win-menu",
         "--win-dir-chooser",

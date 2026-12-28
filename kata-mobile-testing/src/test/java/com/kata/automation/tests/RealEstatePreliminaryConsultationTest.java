@@ -170,7 +170,8 @@ public class RealEstatePreliminaryConsultationTest extends BaseTest {
                 data.get("Departamento"),
                 data.get("Ciudad"),
                 data.get("Barrio"),
-                data.get("Teléfono del negocio"));
+                data.get("Teléfono del negocio"),
+                data.get("Dirección del negocio"));
     }
 
     private static String valueOr(TestScenario data, String defaultValue, String column) {

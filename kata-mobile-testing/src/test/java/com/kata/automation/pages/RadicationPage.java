@@ -204,7 +204,7 @@ public class RadicationPage extends BasePage {
         public void completeRadicationExistingClient(String numberId, String lastYearCompleted,
                         String affiliation, String networkAccess, String email, String bussinessDepartmentAnalist,
                         String bussinessCityAnalist,
-                        String bussinessNeighborhoodAnalist, String bussinesNumberPhone) {
+                        String bussinessNeighborhoodAnalist, String bussinesNumberPhone, String businessAddress) {
                 clickSafely(RADICATE_BUTTON);
                 takeEvidence(numberId, "radicacion");
 
@@ -259,6 +259,7 @@ public class RadicationPage extends BasePage {
                 findTextInDropDown(BUSSINESS_DEPARTMENT_CLIENT, bussinessDepartmentAnalist);
                 findTextInDropDown(BUSSINESS_CITY_CLIENT, bussinessCityAnalist);
                 findTextWithSearch(BUSSINESS_NEIGHBORHOOD_CLIENT, SEARCH_INPUT, bussinessNeighborhoodAnalist);
+                fillBusinessAddress(businessAddress);
 
                 // Hace scroll hasta que el botón sea visible
                 scrollToText("Coordenadas del negocio", 0.15);
@@ -436,8 +437,7 @@ public class RadicationPage extends BasePage {
                         findTextWithSearch(BUSSINESS_NEIGHBORHOOD_CLIENT, SEARCH_INPUT,
                                         businessHood.isBlank() ? "LA ESTRELLA" : businessHood);
                 }
-                typeField("Dirección del negocio del solicitante",
-                                value(data, "CARRERA 5 # 10 20", "Dirección del negocio"));
+                fillBusinessAddress(value(data, "", "Dirección del negocio"));
 
                 scrollToText("Coordenadas del negocio", 0.15);
                 sleep(500);
@@ -543,6 +543,40 @@ public class RadicationPage extends BasePage {
                 takeEvidence(numberId, "decision_radicacion");
                 waitForVisibility(ACCEPT_CONSULT_CLIENT_BUTTON);
                 clickSafely(ACCEPT_CONSULT_CLIENT_BUTTON);
+        }
+
+        private static final String BUSINESS_ADDRESS_LABEL = "Dirección del negocio del solicitante";
+        private static final String BUSINESS_ADDRESS_DEFAULT = "DIRECCION PRUEBA";
+        private static final int BUSINESS_ADDRESS_MAX = 30;
+
+        /**
+         * La dirección del negocio se escribe siempre, aunque la app la traiga llena: a clientes
+         * renovados el banco la precarga con más de 30 caracteres (ej. "URBANO URBANO URBANO
+         * CALLE 45 #1-8") y el motor rechaza la radicación al procesar la decisión.
+         */
+        private void fillBusinessAddress(String excelValue) {
+                String address = excelValue == null || excelValue.isBlank()
+                                ? BUSINESS_ADDRESS_DEFAULT : excelValue.trim();
+                if (address.length() > BUSINESS_ADDRESS_MAX) {
+                        throw new IllegalArgumentException("La 'Dirección del negocio' del Excel (" + address + ") tiene "
+                                        + address.length() + " caracteres; Kata acepta máximo " + BUSINESS_ADDRESS_MAX + ".");
+                }
+                scrollToText(BUSINESS_ADDRESS_LABEL, 0.15);
+                String current = currentText(textBelow(BUSINESS_ADDRESS_LABEL));
+                if (address.equalsIgnoreCase(current)) {
+                        return;
+                }
+                if (!isEmptyValue(current)) {
+                        System.out.println("Dirección del negocio precargada '" + current + "' se reemplaza por '"
+                                        + address + "'.");
+                }
+                type(textBelow(BUSINESS_ADDRESS_LABEL), address);
+                hideKeyboardQuietly();
+                String typed = currentText(textBelow(BUSINESS_ADDRESS_LABEL));
+                if (!address.equalsIgnoreCase(typed)) {
+                        throw new IllegalStateException("La dirección del negocio quedó como '" + typed
+                                        + "' en vez de '" + address + "'.");
+                }
         }
 
         /** Valor del grupo étnico cuando el Excel no trae la columna "Grupo étnico". */

@@ -244,8 +244,16 @@ public class FlujoCompletoTest extends BaseTest {
 
         System.setProperty("kata.current.case.id", caseId(scenario, numberId));
 
+        // -Dkata.desde=radicacion retoma una orden que quedó abierta en el celular (consulta ya
+        // aprobada): no crea otra orden y llena la radicación solo en lo que falte o esté mal.
+        boolean resumeAtRadication = "radicacion".equalsIgnoreCase(
+                System.getProperty("kata.desde", "").trim().replace("ó", "o"));
+
         long stageStarted = startStage("Consulta preliminar", 1);
-        try {
+        if (resumeAtRadication) {
+            finishStage("Consulta preliminar", 1, ExecutionTelemetry.StageResult.SKIPPED,
+                    "Orden retomada desde la radicación", stageStarted);
+        } else try {
             ordersPage.createOrder(orderType, personType);
             ordersPage.setBirthCountry(optionalValue(scenario, "País de nacimiento"));
             boolean canContinueToRadication = ordersPage.preliminaryConsultation(
@@ -303,12 +311,15 @@ public class FlujoCompletoTest extends BaseTest {
         try {
             // Inmueble (cualquier cliente) y microcrédito con cliente nuevo: radicación que solo
             // llena lo vacío. Microcrédito renovado sigue con su radicación parcial ya probada.
-            if (realEstate || clientType == ConsultationOutcome.NEW_CLIENT) {
+            // Al retomar, el formulario ya está a medio llenar: la radicación que solo llena lo
+            // vacío no repite registros (p. ej. no agrega otra vez los familiares).
+            if (resumeAtRadication || realEstate || clientType == ConsultationOutcome.NEW_CLIENT) {
                 radicationPage.completeRadicationNewClient(numberId, scenario);
             } else {
                 radicationPage.completeRadicationExistingClient(numberId, lastYearCompleted,
                         affiliation, networkAccess, email, analystDept,
-                        analysCity, analystNeighborhood, businessPhone);
+                        analysCity, analystNeighborhood, businessPhone,
+                        optionalValue(scenario, "Dirección del negocio"));
             }
                 finishStage("Radicación", 2, ExecutionTelemetry.StageResult.PASSED,
                     "Radicación completada", stageStarted);

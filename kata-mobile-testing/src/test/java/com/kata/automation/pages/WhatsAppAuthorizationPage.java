@@ -1,11 +1,7 @@
 package com.kata.automation.pages;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Locale;
-import java.util.Properties;
 
 import org.openqa.selenium.By;
 import org.openqa.selenium.TimeoutException;
@@ -24,49 +20,45 @@ final class WhatsAppAuthorizationPage extends BasePage {
     private static final By CHAT_HEADER = By.xpath("//*[@resource-id='com.whatsapp:id/conversation_contact_name'"
             + " and @text=" + xpathLiteral(BANK) + "]");
     private static final By SCROLL_BOTTOM = By.id("com.whatsapp:id/scroll_bottom");
+    // La tarjeta es más alta que la pantalla: al bajar al final del chat su encabezado (el PDF)
+    // queda fuera de la vista y no aparece en el árbol, por eso se identifica por el texto y el botón.
+    // WhatsApp deja el botón "Si" clickable aun después de responder; una tarjeta ya respondida
+    // tiene después nuestra respuesta (message_text), y así se descarta.
     private static final By LATEST_TEMPLATE = By.xpath("(//*[@resource-id='com.whatsapp:id/template_message'])[last()]"
-            + "[.//*[@resource-id='com.whatsapp:id/title' and @text='Autorizaciones_Microcrédito.pdf']]");
+            + "[not(following::*[@resource-id='com.whatsapp:id/message_text'])]");
     private static final By ACCEPT = By.xpath(".//*[@resource-id='com.whatsapp:id/template_message_button_1'"
             + " and @clickable='true'][.//*[@resource-id='com.whatsapp:id/template_button_text' and @text='Si']]");
+    // Un Finalizar viejo queda antes de la tarjeta nueva; solo vale el que no tiene tarjetas después.
     private static final By FINALIZE = By.xpath("(//*[@resource-id='com.whatsapp:id/button_container'"
-            + " and @clickable='true'][.//*[@resource-id='com.whatsapp:id/button_content' and @text='Finalizar']])[last()]");
+            + " and @clickable='true'][.//*[@resource-id='com.whatsapp:id/button_content' and @text='Finalizar']]"
+            + "[not(following::*[@resource-id='com.whatsapp:id/template_message'])])[last()]");
 
     WhatsAppAuthorizationPage(AndroidDriver driver) {
         super(driver);
     }
 
+    /**
+     * El celular de la solicitud sale del Excel. Antes de enviar la autorización se exige que sea
+     * el WhatsApp de pruebas de config/robot.properties y que el robot corra en ese Android
+     * (device.name): el robot solo puede responder en ese celular, y otro número sería el de una
+     * persona real que recibiría el mensaje del banco.
+     */
     static void requireTestPhone(String phone) {
-        String localAppData = System.getenv("LOCALAPPDATA");
-        Properties settings = new Properties();
-        if (localAppData != null && !localAppData.isBlank()) {
-            Path path = Path.of(localAppData, "KataMobile", "whatsapp-test.properties");
-            if (!Files.isRegularFile(path) && !phone.isBlank()) {
-                // Primera ejecución en este equipo: se autoriza el celular del Excel y el
-                // Android conectado. Para cambiar de número o de celular, borre el archivo.
-                try {
-                    Files.createDirectories(path.getParent());
-                    Files.writeString(path, "phone=" + digits(phone) + System.lineSeparator()
-                            + "device.serial=" + DriverManager.deviceSerial() + System.lineSeparator());
-                    System.out.println("Configuración de WhatsApp creada: celular " + digits(phone) + ", Android "
-                            + DriverManager.deviceSerial() + " (" + path + ").");
-                } catch (IOException exception) {
-                    throw new IllegalStateException("No se pudo crear la configuración local de WhatsApp.", exception);
-                }
-            }
-            if (Files.isRegularFile(path)) {
-                try (var input = Files.newInputStream(path)) {
-                    settings.load(input);
-                } catch (IOException exception) {
-                    throw new IllegalStateException("No se pudo leer la configuración local de WhatsApp.", exception);
-                }
-            }
+        String allowedPhone = digits(DriverManager.configuration("whatsapp.test.phone", ""));
+        if (allowedPhone.isBlank()) {
+            throw new IllegalStateException("Falta el celular de WhatsApp de pruebas: agregue "
+                    + "whatsapp.test.phone=<celular> en config/robot.properties.");
         }
-        String allowedPhone = settings.getProperty("phone", "");
-        String allowedSerial = settings.getProperty("device.serial", "");
-        if (allowedPhone.isBlank() || !digits(allowedPhone).equals(digits(phone))
-                || allowedSerial.isBlank() || !allowedSerial.equals(DriverManager.deviceSerial())) {
-            throw new IllegalStateException("WhatsApp requiere un número y un Android de pruebas autorizados. "
-                    + "La configuración se guarda en %LOCALAPPDATA%\\KataMobile\\whatsapp-test.properties.");
+        if (!allowedPhone.equals(digits(phone))) {
+            throw new IllegalStateException("El celular del Excel (" + digits(phone) + ") no es el WhatsApp de pruebas "
+                    + "(whatsapp.test.phone=" + allowedPhone + " en config/robot.properties). "
+                    + "No se envía la autorización para no escribirle a otra persona.");
+        }
+        String allowedSerial = DriverManager.configuration("device.name", "");
+        if (!allowedSerial.equals(DriverManager.deviceSerial())) {
+            throw new IllegalStateException("La autorización por WhatsApp solo se responde en el Android de "
+                    + "config/robot.properties (device.name=" + allowedSerial + "), pero el robot está en "
+                    + DriverManager.deviceSerial() + ".");
         }
     }
 

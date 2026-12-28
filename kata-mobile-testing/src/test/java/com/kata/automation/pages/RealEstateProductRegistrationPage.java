@@ -87,9 +87,9 @@ public class RealEstateProductRegistrationPage extends BasePage {
         // En MicroPyme las fechas están precargadas. En Inmueble se mantienen las
         // fechas del escenario y el cálculo de la primera cuota.
         if (!microSme) {
-            LocalDate disbursement = disbursementDate(data);
-            selectDate("Fecha de desembolso", disbursement);
-            selectDate("Fecha de primera cuota", disbursement.plusMonths(1));
+            LocalDate requested = disbursementNotBeforeToday(disbursementDate(data));
+            selectDate("Fecha de desembolso", requested);
+            selectDate("Fecha de primera cuota", disbursementShown(requested).plusMonths(1));
         }
         // Micropyme (y algunas versiones de inmueble) preguntan si el desembolso va a ahorros.
         answerIfPresent("¿El desembolso sería a cuenta de ahorros?", value(data, "No", "Ahorro"));

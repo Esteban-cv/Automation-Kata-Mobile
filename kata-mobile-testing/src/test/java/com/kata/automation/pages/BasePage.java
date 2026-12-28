@@ -49,9 +49,16 @@ public class BasePage {
     protected AndroidDriver driver;
     protected WebDriverWait wait;
 
-    private static final Locale LOCALE_ES = new Locale("es", "ES");
-    private static final DateTimeFormatter DAY_ACCESSIBILITY_FORMAT = DateTimeFormatter.ofPattern("dd MMMM yyyy",
-            LOCALE_ES);
+    /**
+     * Meses en español escritos a mano: el Java que va dentro del instalador puede no traer los
+     * datos de idioma (módulo jdk.localedata) y entonces DateTimeFormatter solo entiende inglés.
+     * Así el calendario funciona igual desde el IDE y desde la app empaquetada.
+     */
+    private static final String[] SPANISH_MONTHS = { "enero", "febrero", "marzo", "abril", "mayo", "junio",
+            "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre" };
+    /** Descripción de un día del calendario, p. ej. "21 diciembre 2004" (acepta "de" y "setiembre"). */
+    private static final java.util.regex.Pattern CALENDAR_DAY_DESCRIPTION = java.util.regex.Pattern.compile(
+            "(\\d{1,2})\\s+(?:de\\s+)?([a-záéíóú]+)\\.?\\s+(?:de\\s+)?(\\d{4})");
     /** Una etiqueta que termina por debajo del 70% del alto deja poco espacio para su control. */
     private static final double LOWER_ZONE_THRESHOLD = 0.70;
     /** Mismo ajuste que se aplicaba antes siempre tras encontrar una etiqueta. */
@@ -401,6 +408,47 @@ public class BasePage {
         }
     }
 
+    /** Fecha (dd/MM/aaaa) que muestra el campo debajo de la etiqueta, o null si no se puede leer. */
+    protected LocalDate dateShownBelow(String label) {
+        List<WebElement> found = findNow(By.xpath("//android.widget.TextView[@text=" + xpathLiteral(label)
+                + "]/following::*[string-length(normalize-space(@text))=10 and substring(@text,3,1)='/'][1]"));
+        if (found.isEmpty()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(found.get(0).getText().trim(), DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        } catch (java.time.format.DateTimeParseException exception) {
+            return null;
+        }
+    }
+
+    /**
+     * Kata no deja desembolsar en una fecha pasada: el calendario no la escoge y el campo se
+     * queda en hoy. Se usa hoy para que la primera cuota se calcule desde la fecha real.
+     */
+    protected static LocalDate disbursementNotBeforeToday(LocalDate requested) {
+        LocalDate today = LocalDate.now();
+        if (requested.isBefore(today)) {
+            System.out.println("ℹ️ La fecha de desembolso del Excel (" + requested + ") ya pasó; se usa hoy (" + today + ").");
+            return today;
+        }
+        return requested;
+    }
+
+    /**
+     * Desembolso que quedó en la app. Si no coincide con el pedido (el calendario no lo dejó
+     * escoger), la primera cuota se calcula desde el que se ve, que es el que valida Kata.
+     */
+    protected LocalDate disbursementShown(LocalDate requested) {
+        LocalDate shown = dateShownBelow("Fecha de desembolso");
+        if (shown != null && !shown.equals(requested)) {
+            System.out.println("ℹ️ Kata dejó el desembolso en " + shown + " (se pidió " + requested
+                    + "); la primera cuota se calcula desde " + shown + ".");
+            return shown;
+        }
+        return requested;
+    }
+
     /** Selecciona una fecha completa en el calendario nativo de Android. */
     protected void selectDateInCalendar(int day, int month, int year) {
         LocalDate targetDate = LocalDate.of(year, month, day);
@@ -413,7 +461,8 @@ public class BasePage {
         }
         navigateToMonth(YearMonth.of(year, month));
 
-        String dayAccessibilityId = targetDate.format(DAY_ACCESSIBILITY_FORMAT);
+        String dayAccessibilityId = String.format("%02d %s %d", targetDate.getDayOfMonth(),
+                SPANISH_MONTHS[targetDate.getMonthValue() - 1], targetDate.getYear());
         clickSafely(AppiumBy.accessibilityId(dayAccessibilityId));
         clickSafely(By.xpath(
                 "//android.widget.FrameLayout[@resource-id=\"android:id/content\"]/android.view.ViewGroup/android.view.View/android.view.View/android.view.View/android.view.View[2]/android.widget.Button"));
@@ -504,14 +553,13 @@ public class BasePage {
      */
     private void navigateToMonth(YearMonth targetYearMonth) {
         int maxRounds = 3;
-        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd MMMM yyyy", new Locale("es", "ES"));
         By anyDayCell = By.xpath(
                 "//android.view.View[@resource-id=\"android:id/month_view\"]/android.view.View[@content-desc]");
 
         driver.manage().timeouts().implicitlyWait(Duration.ZERO);
         try {
             for (int round = 0; round < maxRounds; round++) {
-                YearMonth currentYearMonth = readSettledMonth(anyDayCell, formatter);
+                YearMonth currentYearMonth = readSettledMonth(anyDayCell);
                 long monthsToMove = ChronoUnit.MONTHS.between(currentYearMonth, targetYearMonth);
                 if (monthsToMove == 0) {
                     return;
@@ -528,7 +576,7 @@ public class BasePage {
                     sleep(120);
                 }
             }
-            if (targetYearMonth.equals(readSettledMonth(anyDayCell, formatter))) {
+            if (targetYearMonth.equals(readSettledMonth(anyDayCell))) {
                 return;
             }
         } finally {
@@ -538,10 +586,10 @@ public class BasePage {
     }
 
     /** Lee el mes visible cuando dos lecturas seguidas coinciden (fin de la animación). */
-    private YearMonth readSettledMonth(By anyDayCell, DateTimeFormatter formatter) {
+    private YearMonth readSettledMonth(By anyDayCell) {
         YearMonth previous = null;
         for (int attempt = 0; attempt < 20; attempt++) {
-            YearMonth current = readCurrentMonthFromCalendar(anyDayCell, formatter);
+            YearMonth current = readCurrentMonthFromCalendar(anyDayCell);
             if (current != null && current.equals(previous)) {
                 return current;
             }
@@ -554,20 +602,40 @@ public class BasePage {
         return previous;
     }
 
-    private YearMonth readCurrentMonthFromCalendar(By anyDayCell, DateTimeFormatter formatter) {
+    private YearMonth readCurrentMonthFromCalendar(By anyDayCell) {
         List<WebElement> dayCells = driver.findElements(anyDayCell);
         for (WebElement cell : dayCells) {
-            String desc = cell.getAttribute("content-desc");
-            if (desc == null || desc.isBlank())
-                continue;
+            String desc;
             try {
-                LocalDate date = LocalDate.parse(desc.toLowerCase(new Locale("es", "ES")).trim(), formatter);
-                return YearMonth.from(date);
-            } catch (Exception ignored) {
-                // celda vacía de otro mes o formato inesperado — sigue buscando en la siguiente
+                desc = cell.getAttribute("content-desc");
+            } catch (StaleElementReferenceException exception) {
+                return null; // el calendario se redibujó (animación): se vuelve a leer en el siguiente intento
+            }
+            YearMonth month = parseCalendarMonth(desc);
+            if (month != null) {
+                return month;
             }
         }
-        return null; // ninguna celda parseable todavía
+        return null; // ninguna celda legible todavía
+    }
+
+    /** Convierte "21 diciembre 2004" (o "21 de diciembre de 2004") en 2004-12; null si no se entiende. */
+    static YearMonth parseCalendarMonth(String description) {
+        if (description == null || description.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = CALENDAR_DAY_DESCRIPTION.matcher(description.toLowerCase(Locale.ROOT).trim());
+        if (!matcher.find()) {
+            return null;
+        }
+        String monthName = "setiembre".equals(matcher.group(2)) ? "septiembre" : matcher.group(2);
+        for (int index = 0; index < SPANISH_MONTHS.length; index++) {
+            if (SPANISH_MONTHS[index].equals(monthName)
+                    || (monthName.length() >= 3 && SPANISH_MONTHS[index].startsWith(monthName))) {
+                return YearMonth.of(Integer.parseInt(matcher.group(3)), index + 1);
+            }
+        }
+        return null;
     }
 
     /** Responde una pregunta de tipo SI/NO identificando su texto. */

@@ -230,6 +230,11 @@ public class DriverManager {
         return deviceSerial;
     }
 
+    /** Valor de config/robot.properties, o el valor por defecto si no está. */
+    public static String configuration(String key, String defaultValue) {
+        return loadConfiguration().getProperty(key, defaultValue).trim();
+    }
+
     /**
      * Dispositivo en el que se ejecuta: el de robot.properties si está conectado; si no está y
      * hay uno solo conectado, ese; si hay varios y ninguno es el configurado, se detiene con un

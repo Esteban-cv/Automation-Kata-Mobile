@@ -19,7 +19,7 @@ public class RadicationTest extends BaseTest{
 
         radicationPage.completeRadicationExistingClient("38569302", "10",
          "SISBEN", "Hogar", "ecolorado@greensqa.com", "VALLE DEL CAUCA",
-          "CALI","CIUDAD CAPRI","3185551311");
+          "CALI","CIUDAD CAPRI","3185551311", "");
 
         //radicationPage.radicationProcess("ANTIOQUIA","MEDELLÍN",18,9,26);
     }

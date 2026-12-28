@@ -167,9 +167,6 @@ public class ProductRegistrationPage extends BasePage {
                         int disbDay, int disbMonth, int disbYear,
                         String hasSavings) {
 
-                LocalDate calculatedDate = LocalDate.of(disbYear, disbMonth, disbDay)
-                                .plusDays(daysToFirstInstallment(product));
-
                 waitForVisibility(PRODUCT_REGISTRATION_BUTTON);
                 click(PRODUCT_REGISTRATION_BUTTON);
 
@@ -204,12 +201,17 @@ public class ProductRegistrationPage extends BasePage {
                 scrollToText("¿Tiene ahorro?", 0.20);
                 answerQuestion("¿Tiene ahorro?", savingsAnswer(product, hasSavings));
 
+                // La primera cuota se cuenta desde el desembolso que quedó en la app: si se cuenta
+                // desde una fecha del Excel ya pasada, Kata rechaza la simulación ("No se cumple el
+                // período Mínimo entre Fecha Valor y Fecha de Primer Pago").
+                LocalDate requested = disbursementNotBeforeToday(LocalDate.of(disbYear, disbMonth, disbDay));
                 scrollAndClickReliable("Fecha de desembolso", DISBURSEMENT_DATE, 0.15);
-                selectDateInCalendar(disbDay, disbMonth, disbYear);
+                selectDateInCalendar(requested.getDayOfMonth(), requested.getMonthValue(), requested.getYear());
+                LocalDate firstInstallment = disbursementShown(requested).plusDays(daysToFirstInstallment(product));
 
                 scrollAndClickReliable("Fecha de primera cuota", FIRST_INSTALLMENT_DATE, 0.15);
-                selectDateInCalendar(calculatedDate.getDayOfMonth(), calculatedDate.getMonthValue(),
-                                calculatedDate.getYear());
+                selectDateInCalendar(firstInstallment.getDayOfMonth(), firstInstallment.getMonthValue(),
+                                firstInstallment.getYear());
 
                 // 3. Validación de Garantías
                 scrollAndClickReliable("Validar garantías y seguros", VALIDATE_GUARANTEES_BTN, 0.15);

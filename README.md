@@ -32,7 +32,11 @@ dependencias externas de Android se preparan una sola vez con
 ## Empaquetar para compartir
 
 La configuración del dispositivo y Appium está en `config/robot.properties`. No
-incluye contraseñas. Para generar una aplicación portable:
+incluye contraseñas. Allí también va `whatsapp.test.phone`, el celular del WhatsApp
+de pruebas instalado en el Android de `device.name`: el celular de cada solicitud
+sale del Excel y la autorización solo se envía si coincide con ese número.
+
+Para generar una aplicación portable:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
